@@ -6,9 +6,15 @@
 	"exclusive": true,
 	"height": 26,
 
-	"modules-left": ["hyprland/workspaces"],
+	"modules-left": ["custom/launcher", "hyprland/workspaces"],
 	"modules-right": ["tray", "network", "battery", "backlight", "pulseaudio", "clock"],
     "spacing": 0,
+
+    "custom/launcher": {
+        "format": "󰋙",
+        "tooltip": false,
+        "on-click": "wofi-apps"
+    },
 
     "hyprland/workspaces": {
         "format": "{icon}",

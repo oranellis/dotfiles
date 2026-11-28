@@ -17,9 +17,7 @@ local terminal = "alacritty"
 local webBrowser = "firefox"
 local webBrowserAlt = "firefox -P default-release"
 local fileManager = "thunar"
-local menu = "wofi --show drun --term=alacritty --width=30% --height=50% --columns 1 -I"
-.. " -s " .. (os.getenv("HOME") or "") .. "/.config/wofi/themes/gruvbox.css"
-.. " -o " .. (os.getenv("MAIN_DISPLAY") or "")
+local menu = "wofi-apps"
 
 -------------------
 ---- AUTOSTART ----

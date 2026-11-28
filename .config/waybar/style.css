@@ -39,12 +39,19 @@ tooltip {
 }
 
 #clock {
-    padding: 0 12px 0 6px;
-    font-size: 18px;
+    padding: 0 18px 0 6px;
+    font-size: 20px;
     font-weight: bold;
     /* Lift 1px, the negative top keeps it from adding to the bar height */
     margin-bottom: 1px;
     margin-top: -1px;
+}
+
+/* Custom modules get a "custom-" prefixed id */
+#custom-launcher {
+    padding: 0 18px;
+    font-size: 24px;
+    font-weight: bold;
 }
 
 /* min-width sets the slot each numeral sits in */
@@ -67,7 +74,7 @@ tooltip {
 
 #workspaces button.active,
 #workspaces button.active label {
-    color: #ffffff;
+    color: #d3c6aa;
 }
 
 #workspaces button.urgent,

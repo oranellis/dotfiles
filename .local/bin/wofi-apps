@@ -1,0 +1,3 @@
+#!/bin/sh
+pkill -x wofi && exit
+exec wofi --show drun --term=alacritty --width=30% --height=50% --columns 1 -I -s "$HOME/.config/wofi/themes/gruvbox.css" ${MAIN_DISPLAY:+-o "$MAIN_DISPLAY"}
