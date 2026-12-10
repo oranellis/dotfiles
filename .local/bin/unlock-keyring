@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+#
+# unlock-keyring - unlock the GNOME login keyring from a terminal session
+#
+# For logins that don't unlock the keyring themselves, such as SSH with a key
+# or a text console without pam_gnome_keyring.
+#
+# Does what pam_gnome_keyring does at graphical login: sends the login password
+# to the running gnome-keyring-daemon over its control socket, unlocking the
+# login keyring in place. Once unlocked, libsecret apps and gcr-ssh-agent (SSH
+# key passphrases) work for the rest of the systemd user session.
+#
+# Usage: unlock-keyring [--lock]
+#
+# The socket protocol needs python3 (standard library only), embedded below.
+
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "unlock-keyring: python3 is required but not installed" >&2
+	echo "  it talks to gnome-keyring's control socket, which bash cannot do alone" >&2
+	if command -v pacman >/dev/null 2>&1; then
+		echo "  install with: sudo pacman -S python" >&2
+	elif command -v apt-get >/dev/null 2>&1; then
+		echo "  install with: sudo apt install python3" >&2
+	elif command -v dnf >/dev/null 2>&1; then
+		echo "  install with: sudo dnf install python3" >&2
+	fi
+	exit 1
+fi
+
+read -r -d '' UNLOCK_KEYRING_PY <<'EOF'
+import getpass
+import os
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+SECRETS_NAME = "org.freedesktop.secrets"
+SECRETS_PATH = "/org/freedesktop/secrets"
+LOGIN_COLLECTION = SECRETS_PATH + "/collection/login"
+
+# From gnome-keyring 51.1 daemon/control/gkd-control-codes.h
+OP_UNLOCK = 1
+RESULTS = {1: "incorrect password", 2: "daemon failed to unlock", 3: "no daemon"}
+
+
+def die(msg):
+    print("unlock-keyring: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def runtime_dir():
+    return os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+
+
+def is_socket(path):
+    try:
+        return stat.S_ISSOCK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def ensure_session_bus():
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return
+    bus = os.path.join(runtime_dir(), "bus")
+    if not is_socket(bus):
+        die("no D-Bus session bus at " + bus)
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
+
+
+def busctl(*args):
+    """Run a busctl query that never starts services; None on failure."""
+    cmd = ["busctl", "--user", "--auto-start=no", "--timeout=5"] + list(args)
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             universal_newlines=True)
+    except FileNotFoundError:
+        die("busctl not found (it ships with systemd)")
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def secrets_provider():
+    """Process name owning org.freedesktop.secrets, or None if unowned."""
+    out = busctl("call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                 "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", SECRETS_NAME)
+    if not out:
+        return None
+    try:
+        with open("/proc/%s/comm" % out.split()[-1]) as f:
+            return f.read().strip()
+    except OSError:
+        return "unknown"
+
+
+def login_locked():
+    """True/False for the login collection's Locked property, None if missing."""
+    out = busctl("get-property", SECRETS_NAME, LOGIN_COLLECTION,
+                 "org.freedesktop.Secret.Collection", "Locked")
+    return {"b true": True, "b false": False}.get(out)
+
+
+def start_gnome_keyring():
+    subprocess.run(["systemctl", "--user", "start", "gnome-keyring-daemon.service"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        if secrets_provider():
+            return
+        time.sleep(0.1)
+
+
+def recv_exact(sock, n):
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise OSError("connection closed by daemon")
+        data += chunk
+    return data
+
+
+def control_unlock(password):
+    """Send OP_UNLOCK over the control socket, as pam_gnome_keyring does."""
+    control_dir = os.environ.get("GNOME_KEYRING_CONTROL") or os.path.join(runtime_dir(), "keyring")
+    path = os.path.join(control_dir, "control")
+    try:
+        st = os.lstat(path)
+    except OSError:
+        die("no gnome-keyring control socket at " + path)
+    if st.st_uid != os.geteuid() or not stat.S_ISSOCK(st.st_mode):
+        die("refusing to use control socket not owned by you: " + path)
+
+    secret = password.encode()
+    body = struct.pack(">II", OP_UNLOCK, len(secret)) + secret
+    packet = struct.pack(">I", 4 + len(body)) + body
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(30)
+            sock.connect(path)
+            sock.sendall(b"\0")  # credentials byte; daemon checks our uid via SO_PEERCRED
+            sock.sendall(packet)
+            size, result = struct.unpack(">II", recv_exact(sock, 8))
+    except OSError as e:
+        die("control socket error: %s" % e)
+    finally:
+        del secret, body, packet
+    return result
+
+
+def do_lock(provider):
+    if provider is None or login_locked() is None:
+        print("login keyring is not running or does not exist; nothing to lock")
+        return 0
+    if login_locked():
+        print("login keyring already locked")
+        return 0
+    busctl("call", SECRETS_NAME, SECRETS_PATH, "org.freedesktop.Secret.Service",
+           "Lock", "ao", "1", LOGIN_COLLECTION)
+    if login_locked():
+        print("login keyring locked")
+        return 0
+    die("failed to lock the login keyring")
+
+
+def main(args):
+    if args in (["-h"], ["--help"]):
+        print("usage: unlock-keyring [--lock]\n\n"
+              "Unlock the GNOME login keyring with your login password, from any\n"
+              "terminal session (e.g. SSH or a text console).\n"
+              "  --lock  lock the login keyring again")
+        return 0
+    if args not in ([], ["--lock"]):
+        die("unknown arguments: %s (see --help)" % " ".join(args))
+
+    ensure_session_bus()
+    provider = secrets_provider()
+
+    if args == ["--lock"]:
+        return do_lock(provider)
+
+    if provider is None:
+        start_gnome_keyring()
+        provider = secrets_provider()
+        if provider is None:
+            die("no keyring daemon running, and gnome-keyring-daemon could not be started\n"
+                "  is gnome-keyring installed? check: systemctl --user status gnome-keyring-daemon")
+    if not provider.startswith("gnome-keyring"):
+        die("unsupported keyring provider '%s': only gnome-keyring is supported" % provider)
+
+    locked = login_locked()
+    if locked is None:
+        # The daemon would create a new login keyring with whatever password we
+        # sent, so a typo would silently become the keyring password.
+        die("no login keyring found; log in graphically once to create it")
+    if not locked:
+        print("login keyring already unlocked")
+        return 0
+
+    if not sys.stdin.isatty():
+        die("needs an interactive terminal to read the password")
+    try:
+        password = getpass.getpass("Login password: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 1
+    if not password:
+        die("empty password, aborting")
+
+    result = control_unlock(password)
+    del password
+    if result != 0:
+        die("unlock failed: " + RESULTS.get(result, "unknown result %d" % result))
+
+    for _ in range(10):
+        if login_locked() is False:
+            print("login keyring unlocked")
+            return 0
+        time.sleep(0.2)
+    die("daemon accepted the password but the login keyring still reports locked")
+
+
+sys.exit(main(sys.argv[1:]))
+EOF
+
+exec python3 -I -c "$UNLOCK_KEYRING_PY" "$@"
