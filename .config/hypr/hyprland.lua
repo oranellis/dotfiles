@@ -36,7 +36,6 @@ end)
 
 hl.env("XCURSOR_SIZE", "24")
 hl.env("XDG_CURRENT_DESKTOP", "Hyprland")
-hl.env("SSH_AUTH_SOCK", (os.getenv("XDG_RUNTIME_DIR") or "") .. "/gcr/ssh")
 hl.env("TERMINAL", "alacritty")
 hl.env("QT_QPA_PLATFORMTHEME","kde")
 
