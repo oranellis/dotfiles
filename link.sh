@@ -2,8 +2,10 @@
 
 # Files to exclude from the linking step
 EXCLUSIONS=".git README.md link.sh .gitignore .gitattributes backup .config .local"
-# Files to copy to the home directory rather than link, must also be excluded above
-COPIES=".gitconfig"
+# Files to copy rather than link, as paths relative to the repo (e.g. .config/foo).
+# Only copied if missing, so apps can rewrite them freely. Top-level entries must
+# also be excluded above; .config entries are skipped by the link step automatically.
+COPIES=".gitconfig .config/kdeglobals"
 
 # Set variables for dotfiles directory
 GIT_DIR=$(dirname "$(readlink -f "$0")")
@@ -92,8 +94,9 @@ done
 # Iterate through the copies variable specifically for copying
 for COPY in $COPIES; do
 	if [ ! -f "$HOME/$COPY" ]; then
-		# Copy the file to the home folder
-		cp "$GIT_DIR/$COPY" "$HOME" &&
+		# Copy the file to the same path under the home folder
+		mkdir -p "$(dirname "$HOME/$COPY")"
+		cp "$GIT_DIR/$COPY" "$HOME/$COPY" &&
 			echo -e "\033[33mCopied  \033[0m$COPY"
 	fi
 done

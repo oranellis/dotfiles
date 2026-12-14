@@ -37,7 +37,7 @@ end)
 hl.env("XCURSOR_SIZE", "24")
 hl.env("XDG_CURRENT_DESKTOP", "Hyprland")
 hl.env("TERMINAL", "alacritty")
-hl.env("QT_QPA_PLATFORMTHEME","kde")
+hl.env("QT_QPA_PLATFORMTHEME","gtk3")
 
 -----------------------
 ---- LOOK AND FEEL ----
